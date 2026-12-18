@@ -39,9 +39,12 @@ class Order {
     static async fromPage(stub) {
         const orderNumber = document.querySelector(".print-bill-bar-id").innerText;
         const items = this.loadItems();
-        const subtotalInitial = this.loadSubtotalInitial(items);
         const discounts = this.loadTotalSavings(items);
+        let subtotalInitial = this.loadSubtotalInitial(items);
         let subtotalFinal = this.loadSubtotalFinal(items);
+        if (!Number.isFinite(subtotalInitial) && Number.isFinite(subtotalFinal) && Number.isFinite(discounts)) {
+            subtotalInitial = subtotalFinal + discounts;
+        }
         if (!Number.isFinite(subtotalFinal) && Number.isFinite(subtotalInitial) && Number.isFinite(discounts)) {
             subtotalFinal = subtotalInitial - discounts;
         }
@@ -101,11 +104,11 @@ class Order {
 
     static loadTotalSavings(items = null) {
         const itemSavings = this.loadItemSavings(items);
-        const orderSavings = this.loadSavings(items);
-        if (Number.isFinite(orderSavings)) {
-            return itemSavings + Math.abs(orderSavings);
-        }
-        return itemSavings;
+        const displayedSavings = this.loadDisplayedSavings();
+        const residualSavings = Number.isFinite(displayedSavings)
+            ? Math.max(Math.abs(displayedSavings) - itemSavings, 0)
+            : 0;
+        return itemSavings + residualSavings;
     }
 
     static hasSavings(items = null) {
@@ -115,9 +118,10 @@ class Order {
 
     static loadAmountForLabels(labels, root = document) {
         const normalizedLabels = labels.map(label => label.toLowerCase());
-        const labelSpans = Array.from(root.querySelectorAll("span")).filter(span =>
-            normalizedLabels.includes(span.textContent.trim().toLowerCase())
-        );
+        const labelSpans = Array.from(root.querySelectorAll("span")).filter(span => {
+            const text = span.textContent.trim().toLowerCase();
+            return normalizedLabels.some(label => text === label || text.startsWith(`${label} `));
+        });
 
         for (const labelSpan of labelSpans) {
             let row = labelSpan.parentElement;
@@ -178,13 +182,20 @@ class Order {
     }
 
     static loadSubtotalFinal(items = null) {
-        return this.loadAmountForLabels(["Subtotal"], this.getPaymentSummary());
+        const summary = this.getPaymentSummary();
+        const subtotalRow = summary.querySelector(".bill-order-payment-subtotal");
+        const rowAmounts = subtotalRow?.textContent.match(/[−-]?\s*\$\s*[\d,]+(?:\.\d{1,2})?/g) ?? [];
+        if (rowAmounts.length > 0) {
+            return parseFloat(rowAmounts.at(-1).replace(/[$,\s]/g, "").replace("−", "-"));
+        }
+
+        return this.loadAmountForLabels(["Subtotal"], summary);
     }
 
     static getPaymentSummary() {
         const summaries = Array.from(document.querySelectorAll(".bill-order-payment-spacing"));
         return summaries.reverse().find(summary =>
-            Array.from(summary.querySelectorAll("span")).some(span => span.textContent.trim() === "Subtotal")
+            Array.from(summary.querySelectorAll("span")).some(span => /^Subtotal(?:\s|$)/i.test(span.textContent.trim()))
         ) ?? document;
     }
 
@@ -192,28 +203,49 @@ class Order {
         const summary = this.getPaymentSummary();
         const spans = Array.from(summary.querySelectorAll("span"));
         const label = spans.find(span => /^(savings|promotion)$/i.test(span.textContent.trim()));
-        if (label == null) return NaN;
+        return label == null ? NaN : this.loadAmountForLabels([label.textContent.trim()], summary);
+    }
 
-        let row = label.parentElement;
-        while (row != null && row !== summary && row !== document.body) {
-            const amounts = row.textContent.match(/[−-]?\s*\$\s*[\d,]+(?:\.\d{1,2})?/g) ?? [];
-            if (amounts.length > 0) {
-                return parseFloat(amounts.at(-1).replace(/[$,\s]/g, "").replace("−", "-"));
-            }
-            row = row.parentElement;
-        }
-        return NaN;
+    static loadDeliverySavings() {
+        const summary = this.getPaymentSummary();
+        const savingsText = Array.from(summary.querySelectorAll("span"))
+            .map(span => span.textContent.trim())
+            .find(text => /\bNormally\s+\$[\d,]+(?:\.\d{1,2})?\s*,?\s*Now\s+\$[\d,]+(?:\.\d{1,2})?/i.test(text));
+        const match = savingsText?.match(/\bNormally\s+(\$[\d,]+(?:\.\d{1,2})?)\s*,?\s*Now\s+(\$[\d,]+(?:\.\d{1,2})?)/i);
+        if (match == null) return 0;
+
+        const normally = parseFloat(match[1].replace(/[$,]/g, ""));
+        const now = parseFloat(match[2].replace(/[$,]/g, ""));
+        return Number.isFinite(normally) && Number.isFinite(now)
+            ? Math.max(normally - now, 0)
+            : 0;
+    }
+
+    static loadSamCash() {
+        const summary = this.getPaymentSummary();
+        const labels = ["Sam's Cash", "Sam’s Cash", "Sams Cash"];
+        const amount = this.loadAmountForLabels(labels, summary);
+        if (Number.isFinite(amount)) return amount;
+
+        const orderDetails = document.querySelector("[data-testid='orderInfoCard']");
+        return orderDetails == null
+            ? NaN
+            : this.loadAmountForLabels(labels, orderDetails);
     }
 
     static loadSavings(items = null) {
         const displayedSavings = this.loadDisplayedSavings();
         const itemSavings = this.loadItemSavings(items);
-        if (!Number.isFinite(displayedSavings)) {
-            return itemSavings > 0 ? 0 : displayedSavings;
-        }
+        const residualSavings = Number.isFinite(displayedSavings)
+            ? Math.max(Math.abs(displayedSavings) - itemSavings, 0)
+            : 0;
+        const samsCash = this.loadSamCash();
+        const cashSavings = Number.isFinite(samsCash) ? Math.abs(samsCash) : 0;
+        const deliverySavings = this.loadDeliverySavings();
 
-        const residualSavings = Math.max(Math.abs(displayedSavings) - itemSavings, 0);
-        return displayedSavings < 0 ? -residualSavings : residualSavings;
+        if (!Number.isFinite(displayedSavings) && cashSavings === 0 && itemSavings === 0 && deliverySavings === 0) return NaN;
+        const displayedSign = Number.isFinite(displayedSavings) && displayedSavings > 0 ? 1 : -1;
+        return (displayedSign * residualSavings) - cashSavings - deliverySavings;
     }
 
     static loadDeliveryFee() {
@@ -229,7 +261,7 @@ class Order {
     }
 
     static loadTaxes() {
-        return this.loadAmountForLabels(["Taxes", "Tax"], this.getPaymentSummary());
+        return this.loadAmountForLabels(["Taxes", "Tax", "Sales tax"], this.getPaymentSummary());
     }
 
     static loadDriverTip() {
@@ -264,6 +296,10 @@ class Order {
             {
                 label: "Savings",
                 run: () => this.loadSavings()
+            },
+            {
+                label: "Sam's Cash",
+                run: () => this.loadSamCash()
             },
             {
                 label: "Subtotal Final",

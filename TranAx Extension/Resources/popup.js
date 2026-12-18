@@ -50,6 +50,7 @@ const testLabels = [
     "Order Number",
     "Subtotal Initial",
     "Savings",
+    "Sam's Cash",
     "Subtotal Final",
     "Delivery Fee",
     "Minimum Fee",

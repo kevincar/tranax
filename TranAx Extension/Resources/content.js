@@ -16,6 +16,23 @@ function downloadTSV(filename, tsvContent) {
   URL.revokeObjectURL(url);
 }
 
+async function waitForOrderReady(timeout = 20000) {
+    await waitForElement(".print-bill-bar-id", timeout);
+    const start = Date.now();
+
+    while (Date.now() - start < timeout) {
+        const requiredValues = [
+            Order.loadSubtotalFinal(),
+            Order.loadTaxes(),
+            Order.loadTotal()
+        ];
+        if (requiredValues.every(Number.isFinite)) return;
+        await sleep(250);
+    }
+
+    throw new Error("Timed out waiting for the order subtotal, tax, and total to load.");
+}
+
 async function gatherData(toDate) {
     let orders = [];
 
@@ -45,7 +62,7 @@ async function gatherData(toDate) {
             // Enter the order
             orderStub.button.click();
             await sleepvar(3000, 8000);
-            await waitForElement("main");
+            await waitForOrderReady();
             let order = await Order.fromPage(orderStub);
             orders = orders.concat([order]);
            

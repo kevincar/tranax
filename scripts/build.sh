@@ -11,12 +11,16 @@ if [[ -z "$current_version" ]]; then
   exit 1
 fi
 
-if [[ "$current_version" =~ ^(.*)-rc([0-9]{4})$ ]]; then
-  base_version="${match[1]}"
-  rc_number="${match[2]}"
-  next_version="${base_version}-rc$(printf '%04d' $((10#$rc_number + 1)))"
+if [[ "${NOINC:-0}" == "0" ]] ; then
+    if [[ "$current_version" =~ ^(.*)-rc([0-9]{4})$ ]]; then
+      base_version="${match[1]}"
+      rc_number="${match[2]}"
+      next_version="${base_version}-rc$(printf '%04d' $((10#$rc_number + 1)))"
+    else
+      next_version="${current_version}-rc0001"
+    fi
 else
-  next_version="${current_version}-rc0001"
+    next_version="${current_version}"
 fi
 
 NEXT_VERSION="$next_version" perl -0pi -e 's/("version"\s*:\s*")[^"]+(")/$1 . $ENV{NEXT_VERSION} . $2/ge' "$MANIFEST_PATH"
